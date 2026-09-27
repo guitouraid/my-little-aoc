@@ -2,7 +2,7 @@ from collections.abc import Generator
 from enum import Enum
 from functools import cache
 import re
-from typing import NamedTuple, Self, Set, final
+from typing import FrozenSet, NamedTuple, Self, Set, final
 
 
 READ_MODE = "lines"
@@ -67,65 +67,60 @@ class Size:
     def flip(self) -> Self:
         return self.__class__((self.height, self.width))
 
-class Shape:
+class BaseShape:
     _cache: dict[str,Self] = {}
 
-    def __init__(
-            self, lines: list[str],
-            rough_size: Size,
-            hmm: MinMax, vmm: MinMax,
-            size: Size,
-            options: Set[Self]|None = None
-        ) -> None:
-        """Rather use `from_lines` below"""
+    def __init__(self, lines: list[str], size: Size) -> None:
+        """ Rather not use: see `from_lines below` """
         self.shape = lines
-        self.rough_size = rough_size
-        self.hmm = hmm
-        self.vmm = vmm
         self.size = size
-        self._options = options
 
     @classmethod
     def from_lines(cls, lines: list[str]) -> Self:
         if shape := cls._cache.get(lk := cls.to_string(lines)):
             return shape
-        rough_size = Size((len(lines[0]), len(lines)))
-        hmm = cls._h_minmax(lines, rough_size.width - 1)
-        vmm = cls._v_minmax(lines, rough_size.width, rough_size.height - 1)
-        size = cls._size_me(lines, rough_size, hmm, vmm)
-        shape = cls(lines, rough_size, hmm, vmm, size)
+        size = Size((len(lines[0]), len(lines)))
+        if size.width == 0 or size.height == 0 or size.height != len(lines):
+            raise ValueError(f'Invalid shape or size: {lines} / {size}')
+        for line in lines:
+            if len(line) != size.width:
+                raise ValueError(f'Invalid shape or size: {lines} / {size}')
+        shape = cls(lines, size)
         cls._cache[lk] = shape
         return shape
 
-    @property
-    def options(self) -> Set[Self]:
-        if self._options is None:
-            self._options = self._compute_options()
-        return self._options
+    # useless for the exercise, but conforms to general case
+    def resize(self) -> Self:
+        mmh, mmv = self._h_minmax(), self._v_minmax()
+        if mmh.min == mmv.min == 0\
+        and mmh.max == self.size.width - 1\
+        and mmv.max == self.size.height - 1:
+            return self
+        return self.from_lines([
+            line[mmv.min:mmv.max + 1]
+            for line in
+            self.shape[mmv.min:mmv.max + 1]
+        ])
 
-    @property
-    def h_offset(self) -> int:
-        return self.hmm.min
+    def hflip(self: Self) -> Self:
+        return self.from_lines([l[::-1] for l in self.shape])
 
-    @property
-    def v_offset(self) -> int:
-        return self.vmm.min
+    def vflip(self) -> Self:
+        return self.from_lines(self.shape[::-1])
 
-    @property
-    def h_len(self) -> int:
-        return self.size.width
-
-    @property
-    def v_len(self) -> int:
-        return self.size.height
+    def rotate(self) -> Self:
+        return self.from_lines(lines = [(
+            ''.join(self.shape[j][i]
+            for j in range(self.size.height))
+            ) for i in range(self.size.width)
+        ])
 
     # utility
-    @classmethod
-    def _h_minmax(cls, lines: list[str], limit: int) -> MinMax:
-        h_min = lines[0].find('#')
-        h_max = lines[0].rfind('#')
-        for line in lines:
-            if (h_min, h_max) == (0, limit):
+    def _h_minmax(self) -> MinMax:
+        h_min = self.shape[0].find('#')
+        h_max = self.shape[0].rfind('#')
+        for line in self.shape:
+            if (h_min, h_max) == (0, self.size.width - 1):
                 break
             if min_h := line.find('#') < h_min:
                 h_min = min_h
@@ -133,19 +128,18 @@ class Shape:
                 h_max = max_h
         return MinMax((h_min, h_max))
 
-    @classmethod
-    def _v_minmax(cls, lines: list[str], hlen: int, limit: int) -> MinMax:
+    def _v_minmax(self) -> MinMax:
         l = [
-            i for i, line in enumerate(lines)
+            i for i, line in enumerate(self.shape)
             if line[0] == '#'
         ]
         v_min = min(l)
         v_max = max(l)
-        for r in range(1, hlen):
-            if (v_min, v_max) == (0, limit):
+        for r in range(1, self.size.width):
+            if (v_min, v_max) == (0, self.size.height - 1):
                 break
             l = [
-                i for i, line in enumerate(lines)
+                i for i, line in enumerate(self.shape)
                 if line[r] == '#'
             ]
             if min_v := min(l) < v_min:
@@ -153,57 +147,6 @@ class Shape:
             if max_v := max(l) > v_max:
                 v_max = max_v
         return MinMax((v_min, v_max))
-
-    @classmethod
-    def _size_me(cls, lines: list[str], rough_size: Size, hmm: MinMax, vmm: MinMax) -> Size:
-        if rough_size.width == 0 or rough_size.height == 0:
-            raise ValueError(f'Invalid shape: {lines}')
-        for line in lines[1:]:
-            if len(line) != rough_size.width:
-                raise ValueError(f'Invalid shape: {lines}')
-        return Size((hmm.max + 1 - hmm.min, vmm.max + 1 - vmm.min))
-
-    def _hflip(self: Self) -> Self:
-        nl = [l[::-1] for l in self.shape]
-        hmm = MinMax((
-            self.rough_size.width - self.hmm.max,
-            self.rough_size.width - self.hmm.min
-        ))
-        ns = Size((hmm.max + 1 - hmm.min, self.size.height))
-        return self.__class__(nl, self.rough_size, hmm, self.vmm, ns)
-
-    def _vflip(self) -> Self:
-        nl = self.shape[::-1]
-        vmm = MinMax((
-            self.rough_size.height - self.vmm.max,
-            self.rough_size.height - self.vmm.min
-        ))
-        ns = Size((self.size.width, vmm.max + 1 - vmm.min))
-        return self.__class__(nl, self.rough_size, self.hmm, vmm, ns)
-
-    def _rotate(self) -> Self:
-        lines = []
-        for i in range(self.size.width):
-            line = ''
-            for j in range(self.size.height):
-                line += self.shape[j][i]
-            lines.append(line)
-        return self.__class__(lines, self.rough_size.flip(), self.vmm, self.hmm, self.size.flip())
-
-    def _compute_options(self) -> Set[Self]:
-        options: Set[Self] = set()
-        current = self
-        for _ in range(4):
-            options.add(current)
-            hflip = current._hflip()
-            options.add(hflip)
-            vflip = current._vflip()
-            options.add(vflip)
-            current = current._rotate()
-        for opt in options:
-            opt._options = options
-            self._cache[opt.as_string()] = opt
-        return options
 
     def __int__(self) -> int:
         return sum(
@@ -220,15 +163,40 @@ class Shape:
         return self.to_string(self.shape)
 
 
-class Constraint(NamedTuple):
-    area: Size
-    shapes: list[Shape]
+class Shaper:
+    def __init__(
+            self,
+            bare: BaseShape,
+            real: BaseShape,
+        ) -> None:
+        self.bare = bare
+        self.real = real
+        self.options = self._compute_options()
+
+    @classmethod
+    def from_lines(cls, lines: list[str]) -> Self:
+        bare = BaseShape.from_lines(lines)
+        return cls(bare, bare.resize())
+
+    def _compute_options(self) -> Set[BaseShape]:
+        options: Set[BaseShape] = set()
+        current = self.real
+        for _ in range(4):
+            options.add(current)
+            options.add(current.hflip())
+            options.add(current.vflip())
+            current = current.rotate()
+        return options
 
     @cache
-    def _area_as_ints(self, shape: Shape) -> Generator[int]:
-        for h in range(self.area.width):
-            for v in range(self.area.height):
-                yield v * self.area.width + h
+    def as_ints(self) -> Generator[int]:
+        for h in range(self.real.size.width):
+            for v in range(self.real.size.height):
+                yield v * self.real.size.width + h
+
+class Constraint(NamedTuple):
+    area: Size
+    shapes: list[Shaper]
 
     def complies(self):
         pass
@@ -244,15 +212,15 @@ class LinesParser:
     RE_AREA = re.compile(r'(\d+)x(\d+): ([\d\s]+)')
 
     @classmethod
-    def _check_shape(cls, shape: list[str]|None) -> Shape:
+    def _check_shape(cls, shape: list[str]|None) -> Shaper:
         if not shape:
             raise ValueError(f'Invalid shape: {shape}')
-        return Shape.from_lines(shape)
+        return Shaper.from_lines(shape)
 
     @classmethod
-    def _check_area(cls, shapes: list[Shape], ws: str, hs: str, sls: str) -> Constraint:
+    def _check_area(cls, shapes: list[Shaper], ws: str, hs: str, sls: str) -> Constraint:
         size: Size = Size((int(ws), int(hs)))
-        os: list[Shape] = []
+        os: list[Shaper] = []
         splitted = sls.split()
         if len(splitted) != len(shapes):
             raise ValueError(f'')
@@ -264,7 +232,7 @@ class LinesParser:
     @classmethod
     def parse(cls, lines: list[str]) -> list[Constraint]:
         state: LinesParser.State = cls.State.EXPECTING
-        shapes: list[Shape] = []
+        shapes: list[Shaper] = []
         shape: list[str]|None = None
         exs: int = 0
         areas: list[Constraint] = []
