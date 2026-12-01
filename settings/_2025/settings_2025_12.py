@@ -1,6 +1,7 @@
 from collections.abc import Generator
 from enum import Enum
-from functools import cache
+from functools import cache, reduce
+from itertools import product
 import re
 from typing import FrozenSet, NamedTuple, Self, Set, final
 
@@ -150,9 +151,10 @@ class BaseShape:
 
     def __int__(self) -> int:
         return sum(
-            i + self.size.width * j
+            i + 1 + self.size.width * j
             for i in range(self.size.width)
             for j in range(self.size.height)
+            if self.shape[j][i] == '#'
         )
 
     @classmethod
@@ -162,6 +164,11 @@ class BaseShape:
     def as_string(self) -> str:
         return self.to_string(self.shape)
 
+    def options(self, area: Size) -> Generator[int]:
+        base = int(self)
+        for j in range(area.height - self.size.height):
+            for i in range(area.width - self.size.width):
+                yield base + i + 1 + area.width * j
 
 class Shaper:
     def __init__(
@@ -188,18 +195,39 @@ class Shaper:
             current = current.rotate()
         return options
 
-    @cache
-    def as_ints(self) -> Generator[int]:
-        for h in range(self.real.size.width):
-            for v in range(self.real.size.height):
-                yield v * self.real.size.width + h
+    def int_options(self, area: Size) -> Generator[int]:
+        for option in self.options:
+            yield from option.options(area)
+
+    def filled(self) -> int:
+        return sum(s.count('#') for s in self.real.shape)
 
 class Constraint(NamedTuple):
     area: Size
     shapes: list[Shaper]
 
-    def complies(self):
-        pass
+    def complies(self) -> bool:
+        # happens quite often
+        max_size = (max(max(s.real.size.width, s.real.size.height) for s in self.shapes))
+        if self.area.width // max_size * self.area.height // max_size >= len(self.shapes):
+            print("Obviously ok")
+            return True
+        # probably right for real data if line below uncommented
+        # return False
+        # never happens with my data
+        area_size = self.area.width * self.area.height
+        if sum(s.filled() for s in self.shapes) > area_size:
+            print("Obviously wrong")
+            return False
+        print("Compute...")
+        # quite long to process, but finally not as much as I thought
+        return all(
+            reduce(lambda a, b: a & b, ints) == 0
+            for ints in product(
+                *(s.int_options(self.area)
+                for s in self.shapes)
+            )
+        )
 
 class LinesParser:
     class State(Enum):
@@ -268,7 +296,7 @@ class LinesParser:
 
 def exo1(data: list[str]) -> int:
     constraints = LinesParser().parse(data)
-    return 0
+    return sum(c.complies() for c in constraints)
 
 def exo2(data: list[str]) -> int:
     return 0
@@ -279,7 +307,7 @@ settings = (
         'test_data': {
             'type': 'raw',
             'from': TEST_DATA_1,
-            'expected': 0,
+            'expected': 2,
         },
         'real_data': {
             'type': 'file',
