@@ -96,13 +96,35 @@ class PatternFollower:
             count += longest[1]
         return count
 
+    def follow_longest_v2(self, path: str) -> int:
+        count = 0
+        current = self.start
+        max_len = len(self.unique)
+        while path:
+            if occ := path.count(current.char):
+                count += occ * max_len
+                path = path.replace(current.char, '')
+            else:
+                longest = max({
+                    c : self.follow(c, start=current)
+                    for c in self.unique
+                    if c in path
+                }.items(), key=lambda x: x[1])
+                current = self.refs[longest[0]]
+                path = path.replace(longest[0], '', 1)
+                count += longest[1]
+        return count
+
+
 def exo1(data: list[str]) -> list[int]:
     p = PatternFollower("roygbv")
     return [p.follow(d) for d in data]
 
+# 6367
 def exo2(data: list[str]) -> list[int]:
     p = PatternFollower("roygbv")
-    return [p.follow_longest(d) for d in data]
+    # return [p.follow_longest(d) for d in data]
+    return [p.follow_longest_v2(d) for d in data]
 
 settings = (
     {
