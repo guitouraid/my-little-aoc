@@ -1,3 +1,6 @@
+from collections import Counter
+
+
 READ_MODE = "lines"
 
 ### test/real data as raw string ...
@@ -115,16 +118,67 @@ class PatternFollower:
                 count += longest[1]
         return count
 
+class BetterFollower:
+    def __init__(self, pattern: str) -> None:
+        assert len(pattern) > 0
+        assert len(set(pattern)) == len(pattern)
+        self.single = pattern
+        self.len = len(pattern)
+        self.distances = self._distances()
 
+    def _distances(self):
+        doubled = self.single + self.single
+        return {
+            c: {
+                doubled[i+j]: j
+                for j in range(1, self.len + 1)
+            }
+            for i, c in enumerate(self.single)
+        }
+
+    def follow(self, path: str) -> int:
+        return sum(
+            self.distances[c0][c1]
+            for c0, c1 in zip(self.single[0] + path, path)
+        )
+
+    def follow_longest(self, path: str) -> int:
+        count = 0
+        current = self.single[0]
+        remaining = Counter(path)
+        while remaining:
+            if occ := remaining.pop(current, 0):
+                count += occ * self.len
+                continue
+            char, dist = max(
+                (
+                    item
+                    for item in self.distances[current].items()
+                    if item[0] in remaining
+                ),
+                key=lambda x: x[1]
+            )
+            current = char
+            count += dist
+            remaining[char] -= 1
+            if remaining[char] == 0:
+                del remaining[char]
+        return count
+
+# 3883
 def exo1(data: list[str]) -> list[int]:
-    p = PatternFollower("roygbv")
+    # p = PatternFollower("roygbv")
+    # return [p.follow(d) for d in data]
+    p = BetterFollower("roygbv")
     return [p.follow(d) for d in data]
 
 # 6367
 def exo2(data: list[str]) -> list[int]:
-    p = PatternFollower("roygbv")
-    # return [p.follow_longest(d) for d in data]
-    return [p.follow_longest_v2(d) for d in data]
+    # p = PatternFollower("roygbv")
+    # # return [p.follow_longest(d) for d in data]
+    # return [p.follow_longest_v2(d) for d in data]
+    p = BetterFollower("roygbv")
+    return [p.follow_longest(d) for d in data]
 
 settings = (
     {
