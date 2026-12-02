@@ -149,20 +149,20 @@ class BetterFollower:
         while remaining:
             if occ := remaining.pop(current, 0):
                 count += occ * self.len
-                continue
-            char, dist = max(
-                (
-                    item
-                    for item in self.distances[current].items()
-                    if item[0] in remaining
-                ),
-                key=lambda x: x[1]
-            )
-            current = char
-            count += dist
-            remaining[char] -= 1
-            if remaining[char] == 0:
-                del remaining[char]
+            else:
+                char, dist = max(
+                    (
+                        item
+                        for item in self.distances[current].items()
+                        if item[0] in remaining
+                    ),
+                    key=lambda x: x[1]
+                )
+                current = char
+                count += dist
+                remaining[char] -= 1
+                if remaining[char] == 0:
+                    del remaining[char]
         return count
 
 # 3883
