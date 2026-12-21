@@ -1,6 +1,6 @@
 from collections import deque
 from enum import StrEnum
-from typing import Literal, NamedTuple, Self
+from typing import NamedTuple, Self
 
 
 READ_MODE = "lines"
@@ -257,31 +257,6 @@ class WireFrame:
                     return Position(y, x)
         raise ValueError('No wire found')
 
-    def _first_segment(self) -> tuple[Position,Position,set[Position]]:
-        before = after = self.first_wire()
-        visited = set()
-        segment = deque([before])
-        while len(segment):
-            pos = segment.popleft()
-            if pos in visited:
-                break
-            visited.add(pos)
-            _, wired, _ = self.neighbouring(pos, after, visited)
-            if len(wired) > 0:
-                before = wired.pop()
-                segment.append(before)
-        segment = deque([after])
-        while len(segment):
-            pos = segment.popleft()
-            if pos in visited:
-                break
-            visited.add(pos)
-            _, wired, _ = self.neighbouring(pos, before, visited)
-            if len(wired) > 0:
-                after = wired.pop()
-                segment.append(after)        
-        return before, after, visited
-
     def possibilities(self, epos: Position) -> list[str]:
         posse = []
         neighbours = self.neighbours(epos)
@@ -321,15 +296,14 @@ class PCB:
     def _fill_more(self):
         current_frame = self._fill_naive()
         target_length = current_frame.circuit_length()
-        start_pos, current_pos, visited = current_frame._first_segment()
+        start_pos = current_pos = current_frame.first_wire()
         candidates = []
-        options = deque([(current_frame, current_pos, visited)])
+        options = deque([(current_frame, current_pos, set([start_pos]))])
         while len(options):
             cf, pos, visited = options.popleft()
             connects_start, wired, empty = cf.neighbouring(pos, start_pos, visited)
-            if connects_start:
-                if len(visited) == target_length:
-                    candidates.append(cf)
+            if connects_start and len(visited) == target_length:
+                candidates.append(cf)
             elif len(wired) > 0:
                 # No matter the direction we take if first pos already has 2 connections
                 # And later pos should have at most 1 wired not in visited
@@ -343,8 +317,181 @@ class PCB:
                         options.append((cf.replace(epos, possible), epos, ev))
         return candidates
 
+    def _minimum_cost_more(self) -> int:
+        frame = self._fill_naive()
+        height, width = frame.height, frame.width
+        size = height * width
+        wire_chars = tuple(Wire.connectable())
+        wire_masks = (
+            0b0011,  # up, down
+            0b1100,  # left, right
+            0b1010,  # down, right
+            0b0110,  # down, left
+            0b1001,  # up, right
+            0b0101,  # up, left
+        )
+        wire_costs = tuple(Wire.cost(char) for char in wire_chars)
+        connections = tuple(
+            tuple(bool(mask & (1 << direction)) for direction in range(4))
+            for mask in wire_masks
+        )
+        opposite = (1, 0, 3, 2)
+        directions = ((-1, 0), (1, 0), (0, -1), (0, 1))
+        all_wires = (1 << len(wire_chars)) - 1
+        domains = bytearray(size)
+        adjacent = [[] for _ in range(size)]
+        weights = [0] * size
+        cells = []
+        char_to_wire = {char: index for index, char in enumerate(wire_chars)}
+
+        for y, row in enumerate(frame.frame):
+            for x, char in enumerate(row):
+                index = y * width + x
+                if char == Wire.HOLE:
+                    continue
+                cells.append(index)
+                weights[index] = (1 + y) * WireFrame.COL_FACTOR + x * WireFrame.LINE_FACTOR
+                domain = all_wires if char == Wire.TRY else 1 << char_to_wire[char]
+                for direction, (dy, dx) in enumerate(directions):
+                    ny, nx = y + dy, x + dx
+                    if not (0 <= ny < height and 0 <= nx < width) \
+                    or frame.frame[ny][nx] == Wire.HOLE:
+                        domain &= sum(
+                            1 << wire
+                            for wire in range(len(wire_chars))
+                            if not connections[wire][direction]
+                        )
+                    else:
+                        adjacent[index].append(
+                            (ny * width + nx, direction, opposite[direction])
+                        )
+                domains[index] = domain
+
+        min_cost = [0] * (all_wires + 1)
+        can_connect = [[False] * (all_wires + 1) for _ in range(4)]
+        can_block = [[False] * (all_wires + 1) for _ in range(4)]
+        for domain in range(1, all_wires + 1):
+            choices = [
+                wire for wire in range(len(wire_chars)) if domain & (1 << wire)
+            ]
+            min_cost[domain] = min(wire_costs[wire] for wire in choices)
+            for direction in range(4):
+                can_connect[direction][domain] = any(
+                    connections[wire][direction] for wire in choices
+                )
+                can_block[direction][domain] = any(
+                    not connections[wire][direction] for wire in choices
+                )
+
+        def propagate(domains: bytearray, bound: int, arcs: deque) -> int | None:
+            while arcs:
+                index, neighbour, direction, neighbour_direction = arcs.popleft()
+                domain = domains[index]
+                neighbour_domain = domains[neighbour]
+                supported_connect = can_connect[neighbour_direction][neighbour_domain]
+                supported_block = can_block[neighbour_direction][neighbour_domain]
+                revised = 0
+                for wire in range(len(wire_chars)):
+                    if not domain & (1 << wire):
+                        continue
+                    if connections[wire][direction]:
+                        if supported_connect:
+                            revised |= 1 << wire
+                    elif supported_block:
+                        revised |= 1 << wire
+                if revised == domain:
+                    continue
+                if not revised:
+                    return None
+                bound += weights[index] * (min_cost[revised] - min_cost[domain])
+                domains[index] = revised
+                for other, other_direction, reverse_direction in adjacent[index]:
+                    if other != neighbour:
+                        arcs.append((other, index, reverse_direction, other_direction))
+            return bound
+
+        def remains_connected(domains: bytearray) -> bool:
+            reached = bytearray(size)
+            reached[cells[0]] = 1
+            pending = [cells[0]]
+            count = 0
+            while pending:
+                index = pending.pop()
+                count += 1
+                for neighbour, direction, neighbour_direction in adjacent[index]:
+                    if reached[neighbour]:
+                        continue
+                    if can_connect[direction][domains[index]] \
+                    and can_connect[neighbour_direction][domains[neighbour]]:
+                        reached[neighbour] = 1
+                        pending.append(neighbour)
+            return count == len(cells)
+
+        lower_bound = sum(
+            weights[index] * min_cost[domains[index]] for index in cells
+        )
+        arcs = deque(
+            (index, neighbour, direction, neighbour_direction)
+            for index in cells
+            for neighbour, direction, neighbour_direction in adjacent[index]
+        )
+        lower_bound = propagate(domains, lower_bound, arcs)
+        if lower_bound is None or not remains_connected(domains):
+            raise ValueError("No complete circuit found")
+
+        best_cost = None
+        options = [(domains, lower_bound)]
+        while options:
+            current_domains, bound = options.pop()
+            if best_cost is not None and bound >= best_cost:
+                continue
+
+            branch_index = -1
+            branch_size = len(wire_chars) + 1
+            for index in cells:
+                domain_size = current_domains[index].bit_count()
+                if 1 < domain_size < branch_size:
+                    branch_index = index
+                    branch_size = domain_size
+
+            if branch_index < 0:
+                best_cost = bound
+                continue
+
+            domain = current_domains[branch_index]
+            choices = sorted(
+                (wire for wire in range(len(wire_chars)) if domain & (1 << wire)),
+                key=lambda wire: wire_costs[wire] * weights[branch_index],
+            )
+            branches = []
+            for wire in choices:
+                next_domains = bytearray(current_domains)
+                next_domains[branch_index] = 1 << wire
+                next_bound = bound + weights[branch_index] * (
+                    wire_costs[wire] - min_cost[domain]
+                )
+                if best_cost is not None and next_bound >= best_cost:
+                    continue
+                next_arcs = deque(
+                    (neighbour, branch_index, neighbour_direction, direction)
+                    for neighbour, direction, neighbour_direction
+                    in adjacent[branch_index]
+                )
+                next_bound = propagate(next_domains, next_bound, next_arcs)
+                if next_bound is None or (
+                    best_cost is not None and next_bound >= best_cost
+                ):
+                    continue
+                if remains_connected(next_domains):
+                    branches.append((next_domains, next_bound))
+            options.extend(sorted(branches, key=lambda branch: branch[1], reverse=True))
+
+        if best_cost is None:
+            raise ValueError("No complete circuit found")
+        return best_cost
+
     def ms_cost_more(self) -> int:
-        return min(c.cost() for c in self._fill_more())
+        return self._minimum_cost_more()
 
 
 def parse_input(data: list[str]) -> list[list[str]]:
