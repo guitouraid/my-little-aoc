@@ -257,6 +257,31 @@ class WireFrame:
                     return Position(y, x)
         raise ValueError('No wire found')
 
+    def _first_segment(self) -> tuple[Position,Position,set[Position]]:
+        before = after = self.first_wire()
+        visited = set()
+        segment = deque([before])
+        while len(segment):
+            pos = segment.popleft()
+            if pos in visited:
+                break
+            visited.add(pos)
+            _, wired, _ = self.neighbouring(pos, after, visited)
+            if len(wired) > 0:
+                before = wired.pop()
+                segment.append(before)
+        segment = deque([after])
+        while len(segment):
+            pos = segment.popleft()
+            if pos in visited:
+                break
+            visited.add(pos)
+            _, wired, _ = self.neighbouring(pos, before, visited)
+            if len(wired) > 0:
+                after = wired.pop()
+                segment.append(after)        
+        return before, after, visited
+
     def possibilities(self, epos: Position) -> list[str]:
         posse = []
         neighbours = self.neighbours(epos)
@@ -296,14 +321,15 @@ class PCB:
     def _fill_more(self):
         current_frame = self._fill_naive()
         target_length = current_frame.circuit_length()
-        start_pos = current_pos = current_frame.first_wire()
+        start_pos, current_pos, visited = current_frame._first_segment()
         candidates = []
-        options = deque([(current_frame, current_pos, set([start_pos]))])
+        options = deque([(current_frame, current_pos, visited)])
         while len(options):
             cf, pos, visited = options.popleft()
             connects_start, wired, empty = cf.neighbouring(pos, start_pos, visited)
-            if connects_start and len(visited) == target_length:
-                candidates.append(cf)
+            if connects_start:
+                if len(visited) == target_length:
+                    candidates.append(cf)
             elif len(wired) > 0:
                 # No matter the direction we take if first pos already has 2 connections
                 # And later pos should have at most 1 wired not in visited
