@@ -63,35 +63,35 @@ class Wire(StrEnum):
 
     @staticmethod
     def connects_left(char: str) -> bool:
-        return char in (Wire.LR.value, Wire.DL.value, Wire.UL.value)
+        return char in set((Wire.LR.value, Wire.DL.value, Wire.UL.value))
 
     @staticmethod
     def connects_right(char: str) -> bool:
-        return char in (Wire.LR.value, Wire.DR.value, Wire.UR.value)
+        return char in set((Wire.LR.value, Wire.DR.value, Wire.UR.value))
 
     @staticmethod
     def connects_up(char: str) -> bool:
-        return char in (Wire.UD.value, Wire.UL.value, Wire.UR.value)
+        return char in set((Wire.UD.value, Wire.UL.value, Wire.UR.value))
 
     @staticmethod
     def connects_down(char: str) -> bool:
-        return char in (Wire.UD.value, Wire.DL.value, Wire.DR.value)
+        return char in set((Wire.UD.value, Wire.DL.value, Wire.DR.value))
 
     @staticmethod
     def blocks_left(char: str) -> bool:
-        return char in (Wire.HOLE.value, Wire.UD.value, Wire.UR.value, Wire.DR.value)
+        return char in set((Wire.HOLE.value, Wire.UD.value, Wire.UR.value, Wire.DR.value))
 
     @staticmethod
     def blocks_right(char: str) -> bool:
-        return char in (Wire.HOLE.value, Wire.UD.value, Wire.UL.value, Wire.DL.value)
+        return char in set((Wire.HOLE.value, Wire.UD.value, Wire.UL.value, Wire.DL.value))
 
     @staticmethod
     def blocks_up(char: str) -> bool:
-        return char in (Wire.HOLE.value, Wire.LR.value, Wire.DL.value, Wire.DR.value)
+        return char in set((Wire.HOLE.value, Wire.LR.value, Wire.DL.value, Wire.DR.value))
 
     @staticmethod
     def blocks_down(char: str) -> bool:
-        return char in (Wire.HOLE.value, Wire.LR.value, Wire.UL.value, Wire.UR.value)
+        return char in set((Wire.HOLE.value, Wire.LR.value, Wire.UL.value, Wire.UR.value))
 
 
 class Position(NamedTuple):
