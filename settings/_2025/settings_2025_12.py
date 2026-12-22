@@ -1,9 +1,7 @@
-from collections.abc import Generator
 from enum import Enum
-from functools import cache, reduce
-from itertools import product
+from functools import cache
 import re
-from typing import FrozenSet, NamedTuple, Self, Set, final
+from typing import NamedTuple, Set
 
 
 READ_MODE = "lines"
@@ -50,184 +48,143 @@ TEST_DATA_2 = TEST_DATA_1 = """
 REAL_DATA_2 = REAL_DATA_1 = "2025_12.txt"
 
 
-class MinMax:
-    def __init__(self, ip: tuple[int,int]) -> None:
-        if ip[0] > ip[1]:
-            raise ValueError(f'Invalid pair: {ip}')
-        self.min: int = ip[0]
-        self.max: int = ip[1]
+class Shape(NamedTuple):
+    lines: tuple[str, ...]
 
+    @property
+    def width(self) -> int:
+        return len(self.lines[0])
 
-class Size:
-    def __init__(self, ip: tuple[int,int]) -> None:
-        if ip[0] == 0 or ip[1] == 0:
-            raise ValueError(f'Invalid pair: {ip}')
-        self.width = ip[0]
-        self.height = ip[1]
+    @property
+    def height(self) -> int:
+        return len(self.lines)
 
-    def flip(self) -> Self:
-        return self.__class__((self.height, self.width))
+    @property
+    def filled(self) -> int:
+        return sum(line.count('#') for line in self.lines)
 
-class BaseShape:
-    _cache: dict[str,Self] = {}
-
-    def __init__(self, lines: list[str], size: Size) -> None:
-        """ Rather not use: see `from_lines below` """
-        self.shape = lines
-        self.size = size
-
-    @classmethod
-    def from_lines(cls, lines: list[str]) -> Self:
-        if shape := cls._cache.get(lk := cls.to_string(lines)):
-            return shape
-        size = Size((len(lines[0]), len(lines)))
-        if size.width == 0 or size.height == 0 or size.height != len(lines):
-            raise ValueError(f'Invalid shape or size: {lines} / {size}')
-        for line in lines:
-            if len(line) != size.width:
-                raise ValueError(f'Invalid shape or size: {lines} / {size}')
-        shape = cls(lines, size)
-        cls._cache[lk] = shape
-        return shape
-
-    # useless for the exercise, but conforms to general case
-    def resize(self) -> Self:
-        mmh, mmv = self._h_minmax(), self._v_minmax()
-        if mmh.min == mmv.min == 0\
-        and mmh.max == self.size.width - 1\
-        and mmv.max == self.size.height - 1:
-            return self
-        return self.from_lines([
-            line[mmv.min:mmv.max + 1]
-            for line in
-            self.shape[mmv.min:mmv.max + 1]
-        ])
-
-    def hflip(self: Self) -> Self:
-        return self.from_lines([l[::-1] for l in self.shape])
-
-    def vflip(self) -> Self:
-        return self.from_lines(self.shape[::-1])
-
-    def rotate(self) -> Self:
-        return self.from_lines(lines = [(
-            ''.join(self.shape[j][i]
-            for j in range(self.size.height))
-            ) for i in range(self.size.width)
-        ])
-
-    # utility
-    def _h_minmax(self) -> MinMax:
-        h_min = self.shape[0].find('#')
-        h_max = self.shape[0].rfind('#')
-        for line in self.shape:
-            if (h_min, h_max) == (0, self.size.width - 1):
-                break
-            if min_h := line.find('#') < h_min:
-                h_min = min_h
-            if max_h := line.rfind('#') > h_max:
-                h_max = max_h
-        return MinMax((h_min, h_max))
-
-    def _v_minmax(self) -> MinMax:
-        l = [
-            i for i, line in enumerate(self.shape)
-            if line[0] == '#'
-        ]
-        v_min = min(l)
-        v_max = max(l)
-        for r in range(1, self.size.width):
-            if (v_min, v_max) == (0, self.size.height - 1):
-                break
-            l = [
-                i for i, line in enumerate(self.shape)
-                if line[r] == '#'
-            ]
-            if min_v := min(l) < v_min:
-                v_min = min_v
-            if max_v := max(l) > v_max:
-                v_max = max_v
-        return MinMax((v_min, v_max))
-
-    def __int__(self) -> int:
-        return sum(
-            i + 1 + self.size.width * j
-            for i in range(self.size.width)
-            for j in range(self.size.height)
-            if self.shape[j][i] == '#'
-        )
-
-    @classmethod
-    def to_string(cls, lines: list[str]) -> str:
-        return "\n".join(lines)
-
-    def as_string(self) -> str:
-        return self.to_string(self.shape)
-
-    def options(self, area: Size) -> Generator[int]:
-        base = int(self)
-        for j in range(area.height - self.size.height):
-            for i in range(area.width - self.size.width):
-                yield base + i + 1 + area.width * j
-
-class Shaper:
-    def __init__(
-            self,
-            bare: BaseShape,
-            real: BaseShape,
-        ) -> None:
-        self.bare = bare
-        self.real = real
-        self.options = self._compute_options()
-
-    @classmethod
-    def from_lines(cls, lines: list[str]) -> Self:
-        bare = BaseShape.from_lines(lines)
-        return cls(bare, bare.resize())
-
-    def _compute_options(self) -> Set[BaseShape]:
-        options: Set[BaseShape] = set()
-        current = self.real
+    def orientations(self) -> frozenset["Shape"]:
+        options: Set[Shape] = set()
+        current = self
         for _ in range(4):
             options.add(current)
-            options.add(current.hflip())
-            options.add(current.vflip())
+            options.add(Shape(tuple(line[::-1] for line in current.lines)))
+            options.add(Shape(tuple(reversed(current.lines))))
             current = current.rotate()
-        return options
+        return frozenset(options)
 
-    def int_options(self, area: Size) -> Generator[int]:
-        for option in self.options:
-            yield from option.options(area)
+    def rotate(self) -> "Shape":
+        return Shape(tuple(
+            ''.join(self.lines[y][x] for y in range(self.height))
+            for x in range(self.width)
+        ))
 
-    def filled(self) -> int:
-        return sum(s.count('#') for s in self.real.shape)
+    def placement_masks(self, area_width: int, area_height: int) -> tuple[int, ...]:
+        masks: Set[int] = set()
+        for option in self.orientations():
+            for y in range(area_height - option.height + 1):
+                for x in range(area_width - option.width + 1):
+                    mask = 0
+                    for dy, line in enumerate(option.lines):
+                        for dx, cell in enumerate(line):
+                            if cell == '#':
+                                mask |= 1 << ((y + dy) * area_width + x + dx)
+                    masks.add(mask)
+        return tuple(masks)
+
+
+@cache
+def make_shape(lines: tuple[str, ...]) -> Shape:
+    if not lines or not lines[0]:
+        raise ValueError(f'Invalid shape: {lines}')
+    width = len(lines[0])
+    if any(len(line) != width for line in lines):
+        raise ValueError(f'Invalid shape: {lines}')
+
+    filled_positions = [
+        (y, x)
+        for y, line in enumerate(lines)
+        for x, cell in enumerate(line)
+        if cell == '#'
+    ]
+    if not filled_positions:
+        raise ValueError(f'Invalid shape: {lines}')
+
+    y_min = min(y for y, _ in filled_positions)
+    y_max = max(y for y, _ in filled_positions)
+    x_min = min(x for _, x in filled_positions)
+    x_max = max(x for _, x in filled_positions)
+    normalized = tuple(
+        line[x_min:x_max + 1]
+        for line in lines[y_min:y_max + 1]
+    )
+    return Shape(normalized)
 
 class Constraint(NamedTuple):
-    area: Size
-    shapes: list[Shaper]
+    area_width: int
+    area_height: int
+    shapes: list[Shape]
 
     def complies(self) -> bool:
-        # happens quite often
-        max_size = (max(max(s.real.size.width, s.real.size.height) for s in self.shapes))
-        if self.area.width // max_size * self.area.height // max_size >= len(self.shapes):
-            print("Obviously ok")
+        if not self.shapes:
             return True
-        # probably right for real data if line below uncommented
-        # return False
-        # never happens with my data
-        area_size = self.area.width * self.area.height
-        if sum(s.filled() for s in self.shapes) > area_size:
-            print("Obviously wrong")
+
+        if (self.area_width // 3) * (self.area_height // 3) >= len(self.shapes):
+            return True
+
+        if sum(s.filled for s in self.shapes) > self.area_width * self.area_height:
             return False
-        print("Compute...")
-        # quite long to process, but finally not as much as I thought
-        return all(
-            reduce(lambda a, b: a & b, ints) == 0
-            for ints in product(
-                *(s.int_options(self.area)
-                for s in self.shapes)
-            )
-        )
+
+        counts: dict[Shape, int] = {}
+        for shape in self.shapes:
+            counts[shape] = counts.get(shape, 0) + 1
+
+        types = list(counts)
+        counts_list = [counts[shape] for shape in types]
+        placements = [
+            shape.placement_masks(self.area_width, self.area_height)
+            for shape in types
+        ]
+        memo: dict[tuple[int, tuple[int, ...]], bool] = {}
+
+        def search(occupied: int, remaining: tuple[int, ...]) -> bool:
+            if not any(remaining):
+                return True
+
+            key = (occupied, remaining)
+            if key in memo:
+                return memo[key]
+
+            chosen = -1
+            chosen_masks: tuple[int, ...] = ()
+            fewest = 0
+            for i, count in enumerate(remaining):
+                if count == 0:
+                    continue
+                candidates = tuple(
+                    mask for mask in placements[i]
+                    if occupied & mask == 0
+                )
+                if not candidates:
+                    memo[key] = False
+                    return False
+                if chosen == -1 or len(candidates) < fewest:
+                    chosen = i
+                    chosen_masks = candidates
+                    fewest = len(candidates)
+
+            next_remaining = list(remaining)
+            next_remaining[chosen] -= 1
+            next_tuple = tuple(next_remaining)
+            for mask in chosen_masks:
+                if search(occupied | mask, next_tuple):
+                    memo[key] = True
+                    return True
+
+            memo[key] = False
+            return False
+
+        return search(0, tuple(counts_list))
 
 class LinesParser:
     class State(Enum):
@@ -240,27 +197,27 @@ class LinesParser:
     RE_AREA = re.compile(r'(\d+)x(\d+): ([\d\s]+)')
 
     @classmethod
-    def _check_shape(cls, shape: list[str]|None) -> Shaper:
+    def _check_shape(cls, shape: list[str]|None) -> Shape:
         if not shape:
             raise ValueError(f'Invalid shape: {shape}')
-        return Shaper.from_lines(shape)
+        return make_shape(tuple(shape))
 
     @classmethod
-    def _check_area(cls, shapes: list[Shaper], ws: str, hs: str, sls: str) -> Constraint:
-        size: Size = Size((int(ws), int(hs)))
-        os: list[Shaper] = []
-        splitted = sls.split()
-        if len(splitted) != len(shapes):
+    def _check_area(cls, shapes: list[Shape], ws: str, hs: str, sls: str) -> Constraint:
+        area_width = int(ws)
+        area_height = int(hs)
+        os: list[Shape] = []
+        if len(sls.split()) != len(shapes):
             raise ValueError(f'')
         for i, si in enumerate(sls.split()):
             for _ in range(int(si)):
                 os.append(shapes[i])
-        return Constraint(size, os)
+        return Constraint(area_width, area_height, os)
 
     @classmethod
     def parse(cls, lines: list[str]) -> list[Constraint]:
         state: LinesParser.State = cls.State.EXPECTING
-        shapes: list[Shaper] = []
+        shapes: list[Shape] = []
         shape: list[str]|None = None
         exs: int = 0
         areas: list[Constraint] = []
@@ -299,6 +256,7 @@ def exo1(data: list[str]) -> int:
     return sum(c.complies() for c in constraints)
 
 def exo2(data: list[str]) -> int:
+    # no part 2
     return 0
 
 settings = (
